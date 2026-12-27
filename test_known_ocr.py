@@ -53,6 +53,12 @@ class KnownOcrRulesTests(unittest.TestCase):
         self.assertTrue(validate_ocr_rows(rows))
         self.assertIn('direction',rows[0]['ocr_financial_issue'])
 
+    def test_missing_date_separator_retains_a_blocked_draft_row(self):
+        rows,_=self.union_row(date=('0104/2026',''))
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['date'],'0104/2026')
+        self.assertTrue(validate_ocr_rows(rows))
+
     def test_negative_reversal_requires_explicit_correction(self):
         rows=[];raw=[];warnings=[]
         words=[box('Date',.06,.34),box('01/04/2025',.06,.40),box('UPI/REV/test',.30,.40),box('-200.00',.80,.40),box('300.00',.93,.40)]
@@ -69,6 +75,39 @@ class RasterizedLayoutTests(unittest.TestCase):
         from ocr_parser import _engine
         try: _engine()
         except (ValueError,ImportError): raise unittest.SkipTest('Install requirements-ocr.txt for image-only OCR tests.')
+
+    def test_image_only_demo_retains_both_rows_when_date_ocr_degrades(self):
+        from reportlab.pdfgen import canvas
+        import pypdfium2 as pdfium
+        stream=io.BytesIO()
+        pdf=canvas.Canvas(stream,pagesize=(595,842))
+        pdf.setFont('Helvetica-Bold',15)
+        pdf.drawString(20,790,'Demonstration - invented transactions')
+        pdf.setFont('Helvetica',9)
+        edges=[.025,.125,.58,.735,.875,.99]
+        for field,x in zip(['Date','Particulars','Withdrawals','Deposits','Balance'],edges):
+            pdf.drawString(x*595+2,842*(1-.34),field)
+        for y,row in [(.40,['01/04/2025','Example receipt','','500.00','1500.00']),(.45,['02/04/2025','Example payment','200.00','','1300.00'])]:
+            for value,x in zip(row,edges):pdf.drawString(x*595+2,842*(1-y),value)
+        pdf.save()
+        document=pdfium.PdfDocument(stream.getvalue())
+        page=document[0]
+        bitmap=page.render(scale=2400/max(page.get_size()))
+        image=bitmap.to_pil().convert('RGB').copy()
+        bitmap.close();page.close();document.close()
+        scanned=io.BytesIO()
+        image.save(scanned,format='PDF',resolution=200)
+        image.close()
+        result=extract_pdf(scanned.getvalue(),bank='canara',ocr_bank='canara')
+        self.assertEqual(len(result['transactions']),2)
+        self.assertEqual([(r['voucher_type'],r['amount']) for r in result['transactions']], [('Receipt','500.00'),('Payment','200.00')])
+        if [r['closing'] for r in result['transactions']] != ['1500.00','1300.00']:
+            self.assertTrue(result['metadata']['validation_errors'],'Misread balances must remain a blocked draft.')
+        # Any misread date must remain blocked, never guessed or dropped.
+        from statement_parser import parse_date
+        for row in result['transactions']:
+            try:parse_date(row['date'])
+            except ValueError:self.assertTrue(validate_ocr_rows([row]))
 
     def test_first_and_continuation_pages_for_all_eight(self):
         import pdfplumber

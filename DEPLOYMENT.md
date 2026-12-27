@@ -1,5 +1,32 @@
 # Deploy Statement Studio
 
+## Streamlit Community Cloud (selected hosting)
+
+Deploy repository `jaguar202020/statement-studio`, branch `main`, entrypoint
+`cloud/app.py`. Use Python 3.12 in Advanced settings. Dependencies are declared
+in `cloud/requirements.txt`; system libraries are in root `packages.txt`.
+The green Streamlit theme and 18px base font are in `.streamlit/config.toml`.
+No application secrets or uploaded statement samples are needed for deployment.
+
+The Streamlit interface uses the existing bank parser, OCR profiles and export
+functions. Statements and results are held only in the current session and are
+not cached across users. A process-wide semaphore allows one conversion at a
+time on shared hosting. Raw CSV keeps the original reading; saved edits affect
+normalized CSV and XML. OCR export requires valid fields, reconciled successive
+balances, explicit acknowledgement of flagged rows, and complete review.
+
+For a local Streamlit preview:
+
+```sh
+pip install -r cloud/requirements.txt
+streamlit run cloud/app.py
+```
+
+Cloud resources and OCR performance must be checked after deployment. The app
+limits uploads to 20 MB, 200 text pages or 12 OCR pages. Streamlit Community
+Cloud can hibernate idle apps. The original HTML interface and Docker/WSGI
+deployment remain available separately.
+
 The Docker image includes the Python PDF parser, the OCR engine and its models,
 and a Waitress WSGI server. No bank statements, exported CSV/XML files, local
 dependencies, personal images or passwords belong in the repository or image.

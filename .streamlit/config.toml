@@ -1,0 +1,16 @@
+[server]
+maxUploadSize = 20
+enableStaticServing = false
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"
+primaryColor = "#1d5745"
+backgroundColor = "#f6f8f5"
+secondaryBackgroundColor = "#e8eee8"
+textColor = "#183d32"
+font = "sans serif"
+baseFontSize = 18

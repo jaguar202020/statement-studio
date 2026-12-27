@@ -42,7 +42,7 @@ def read_page(words, bank, page_no, rows, raw, warnings):
         value = re.sub(r'\s+', '', w['text'])
         # Partial dates still anchor an editable row. Never silently discard a
         # transaction because OCR split or misread its year.
-        if re.match(r'^(?:\d{1,2}[-/](?:\d{1,2}|[A-Za-z]{3})|\d{4}[-/]\d{1,2}[-/])', value):
+        if re.match(r'^(?:[0-9OIl]{1,2}[-/](?:\d{1,2}|[A-Za-z]{3})|\d{4}[-/]\d{1,2}[-/]|\d{3,4}[-/]\d{4}$|\d{8}$)', value):
             anchors.append(w)
     anchors.sort(key=lambda w:w['y'])
     if not anchors:

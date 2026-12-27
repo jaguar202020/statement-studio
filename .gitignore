@@ -1,5 +1,7 @@
 __pycache__/
 .venv/
+.venv-streamlit/
+.streamlit/secrets.toml
 .deps/
 tmp/
 *.pyc
