@@ -1,0 +1,3 @@
+-r requirements.txt
+pypdfium2>=4,<6
+rapidocr_onnxruntime==1.4.4

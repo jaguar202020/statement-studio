@@ -1,0 +1,13 @@
+*
+!Dockerfile
+!requirements*.txt
+!bank_profiles.py
+!converter.py
+!statement_parser.py
+!ocr_parser.py
+!known_layout_ocr.py
+!webapp.py
+!demo.py
+!deploy.py
+!web/
+!web/**

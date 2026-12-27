@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: statement-studio
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: hosted
