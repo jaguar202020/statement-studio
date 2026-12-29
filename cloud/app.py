@@ -81,6 +81,7 @@ with st.sidebar:
     st.markdown('### Bank statements')
     st.write('Convert · Review · Map · Export')
     st.caption('Public access · No sign-in required')
+    st.caption('Version 1.1.1')
     st.divider()
     st.subheader('Your statements, your control')
     st.write('PDFs are sent to this app’s server for conversion. The application does not save uploaded PDFs or conversion results to a database or file library.')

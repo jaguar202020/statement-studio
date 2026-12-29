@@ -1,3 +1,4 @@
+# Release 1.1.1: rebuild the service to load the updated statement parser.
 -r ../requirements-ocr.txt
 streamlit==1.69.0
 reportlab>=4,<5
