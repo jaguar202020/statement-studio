@@ -8,21 +8,29 @@ import streamlit as st
 from bank_profiles import BANK_PROFILES
 from converter import extract_pdf, csv_bytes, NORMAL_FIELDS, RAW_FIELDS
 from demo import example_pdf
-from streamlit_review import editor_rows, save_edits, sort_by_date, export_ready, totals
+from streamlit_review import editor_rows, save_edits, sort_by_date, export_ready, totals, balance_checks, apply_ledger
 from webapp import _CONVERSIONS, MAX_BYTES
 
 st.set_page_config(page_title='Statement Studio | PDF to Tally',page_icon='📄',layout='wide')
 st.markdown('''<style>
-.stApp { color:#183d32; }
-.block-container { max-width:1450px; padding-top:2.5rem; }
+.stApp { color:#192c50; }
+.block-container { max-width:1600px; padding-top:2rem; }
 [data-testid="stMarkdownContainer"] p, label, input, button, textarea { font-size:1rem !important; }
 h1 { font-size:2.7rem !important; letter-spacing:-.04em; }
 h2 { font-size:1.65rem !important; }
-[data-testid="stMetric"] { border:1px solid #d6e1d8; border-radius:16px; padding:18px; background:white; }
+[data-testid="stMetric"] { border:1px solid #dce3ef; border-radius:16px; padding:20px; background:white; }
 [data-testid="stMetricValue"] { font-size:1.8rem !important; }
 [data-testid="stMetricValue"] p { font-size:1.6rem !important; }
-[data-testid="stSidebar"] { border-right:1px solid #d6e1d8; }
+[data-testid="stSidebar"] { border-right:1px solid #dce3ef; background:#edf1f9; }
 [data-testid="stAlert"] p { line-height:1.6; }
+.workspace-hero { background:#203e79; color:white; padding:30px 34px; border-radius:22px; margin:12px 0 24px; }
+.workspace-hero h1 { color:white; margin:0; font-size:2.5rem !important; }
+.workspace-hero p { color:#e3ebff; max-width:850px; line-height:1.6; margin-bottom:0; }
+.eyebrow { font-size:.85rem; font-weight:700; letter-spacing:.13em; color:#cbdcff; }
+.steps { display:flex; gap:12px; margin:20px 0; flex-wrap:wrap; }
+.step { padding:12px 20px; background:#fff; border:1px solid #dce3ef; border-radius:12px; flex:1; min-width:160px; }
+.step.active { background:#e8efff; border-color:#537bd0; color:#203e79; font-weight:700; }
+@media(max-width:700px) { .workspace-hero { padding:22px; } .workspace-hero h1 { font-size:2rem !important; } }
 </style>''',unsafe_allow_html=True)
 
 state = st.session_state
@@ -46,6 +54,8 @@ def set_result(result, demonstration=False):
     state.pop('page',None)
     state.pop('search',None)
     state.pop('type_filter',None)
+    state.pop('review_filter',None)
+    state.pop('jump_entry',None)
 
 
 def run_extraction(data, password='', selected='auto', scanned=False, demonstration=False):
@@ -66,8 +76,11 @@ def run_extraction(data, password='', selected='auto', scanned=False, demonstrat
 
 
 with st.sidebar:
-    st.title('Statement Studio')
-    st.caption('PDF → CSV → Tally XML')
+    st.header('Statement Studio')
+    st.caption('YOUR ACCOUNTING WORKSPACE')
+    st.markdown('### Bank statements')
+    st.write('Convert · Review · Map · Export')
+    st.caption('Public access · No sign-in required')
     st.divider()
     st.subheader('Your statements, your control')
     st.write('PDFs are sent to this app’s server for conversion. The application does not save uploaded PDFs or conversion results to a database or file library.')
@@ -83,9 +96,13 @@ with st.sidebar:
         state['revision'] += 1
         st.rerun()
 
-st.caption('LESS DATA ENTRY. MORE CLARITY.')
-st.title('From statement to Tally.')
-st.write('Convert bank statements, review the entries, and download your accounting files.')
+st.markdown('''<div class="workspace-hero"><div class="eyebrow">BANK STATEMENT WORKSPACE</div>
+<h1>Your statements. Ready for the books.</h1>
+<p>Turn bank PDFs into clear transactions. Check balances, map your Tally ledgers and export with confidence.</p></div>''',unsafe_allow_html=True)
+stage = bool(state.get('result'))
+st.markdown(f'''<div class="steps"><div class="step {'active' if not stage else ''}">01 &nbsp; Upload statement</div>
+<div class="step {'active' if stage else ''}">02 &nbsp; Review & map ledgers</div>
+<div class="step">03 &nbsp; Export to Tally</div></div>''',unsafe_allow_html=True)
 
 names = {'auto':'Auto-detect bank',**{key:value['name'] for key,value in BANK_PROFILES.items()},'general':'General (Experimental)'}
 with st.container(border=True):
@@ -129,6 +146,16 @@ if not state.get('result'):
         run_extraction(example_pdf(),demonstration=True)
         if state.get('result'):st.rerun()
     st.caption('The demonstration contains invented transactions. Your statements are never used as public examples.')
+    cols = st.columns(3)
+    with cols[0]:
+        st.markdown('### 01 · Bring your statement')
+        st.write('Choose your bank and upload a digital or scanned PDF. Enter a password only if the PDF needs one.')
+    with cols[1]:
+        st.markdown('### 02 · Check and classify')
+        st.write('Review balance checks and assign the exact ledger names used in your Tally company.')
+    with cols[2]:
+        st.markdown('### 03 · Take your files')
+        st.write('Download the original extraction, normalized CSV and balanced Tally XML vouchers.')
     st.stop()
 
 result = state['result']
@@ -139,10 +166,35 @@ if state.get('demonstration'):
 st.subheader('2. Review transactions')
 st.write(f'**{meta["bank"]}** · {meta["pages"]} page(s) · {meta.get("extraction","PDF extraction")}')
 receipts,payments = totals(rows)
+checks = balance_checks(result)
+issue_statuses = {'Balance mismatch','Invalid financial fields','Review financial fields'}
+issue_ids = {i for i,status in enumerate(checks,1) if status in issue_statuses}
+mapped = sum(bool(row.get('ledger','').strip()) for row in rows)
 metrics = st.columns(3)
 metrics[0].metric('Transactions',f'{len(rows):,}')
 metrics[1].metric('Total receipts','Needs correction' if receipts is None else f'₹{receipts:,.2f}')
 metrics[2].metric('Total payments','Needs correction' if payments is None else f'₹{payments:,.2f}')
+mapping_metrics = st.columns(2)
+mapping_metrics[0].metric('Ledgers assigned',f'{mapped:,} / {len(rows):,}')
+mapping_metrics[1].metric('Financial issues',str(len(issue_ids)))
+with st.container(border=True):
+    st.markdown('#### Balance reconciliation')
+    start,end = st.columns(2)
+    opening = meta.get('opening')
+    start.write(f'**Opening balance:** {opening if opening not in (None, "") else "Not independently available"}')
+    last = rows[-1] if rows else {}
+    end.write(f'**Closing balance:** {last.get("closing", "—")} {last.get("balance_side", "")}')
+    if issue_ids:
+        st.warning(f'{len(issue_ids)} entries need financial review. Use the review filter below to find them.')
+        if st.button('Go to first financial issue'):
+            state['search'] = ''
+            state['type_filter'] = 'All'
+            state['review_filter'] = 'Financial issues'
+            state['page'] = 1
+            st.rerun()
+    else:
+        st.success(f'{checks.count("Matches"):,} running-balance checks match. Compare the row count and first balance with your PDF as well.')
+    st.caption('Previous balance + receipts − payments = closing balance. An unavailable opening balance leaves the first row unchecked; matching arithmetic cannot detect every omitted or misread entry.')
 if is_ocr:
     st.warning('OCR review required. Compare every entry, the first balance, and the total row count with the original PDF. A matching balance chain cannot prove that all dates or narrations are correct.')
 if result['warnings']:
@@ -156,21 +208,41 @@ with st.container(border=True):
     counterparty = right.text_input('Default counterparty ledger',value='Suspense Account',key='counterparty')
     st.caption('Use exact ledger names from your Tally company. Individual entries may have their own counterparty ledger.')
 
-left,right = st.columns([3,1])
+left,right,review_col = st.columns([3,1,1.5])
 search = left.text_input('Search transactions',key='search').strip().casefold()
 kind = right.selectbox('Voucher type',['All','Receipt','Payment'],key='type_filter')
+review_filter = review_col.selectbox('Review filter',['All entries','Financial issues','Unmapped ledgers'],key='review_filter')
 all_editor_rows = editor_rows(rows)
-filtered = [r for r in all_editor_rows if (kind=='All' or r['voucher_type']==kind) and (not search or search in ' '.join(str(v) for v in r.values()).casefold())]
+for row,status in zip(all_editor_rows,checks):row['balance_check'] = status
+filtered = [r for r in all_editor_rows if (kind=='All' or r['voucher_type']==kind)
+            and (not search or search in ' '.join(str(v) for v in r.values()).casefold())
+            and (review_filter=='All entries' or (review_filter=='Financial issues' and r['entry'] in issue_ids)
+                 or (review_filter=='Unmapped ledgers' and not r['ledger']))]
+with st.expander(f'Bulk ledger assignment · {len(filtered):,} matching entries'):
+    st.write('Search a narration or choose filters above, then assign one ledger to all matching entries across every page. Save table edits first.')
+    with st.form('bulk_mapping'):
+        ledger = st.text_input('Assign counterparty ledger',placeholder='For example: Bank Charges or Office Rent',key='bulk_ledger')
+        overwrite = st.checkbox('Replace existing ledger assignments',value=False,key='bulk_overwrite')
+        bulk_submit = st.form_submit_button('Apply ledger to matching entries')
+    if bulk_submit:
+        try:
+            state['result'], count = apply_ledger(result,[r['entry'] for r in filtered],ledger,overwrite)
+            state['revision'] += 1
+            state['clear_review'] = True
+            state['mapping_notice'] = f'Ledger assigned to {count:,} entries.'
+            st.rerun()
+        except ValueError as exc:st.error(str(exc))
+if state.get('mapping_notice'):st.success(state.pop('mapping_notice'))
 page_count = max(1,(len(filtered)+24)//25)
 if state.get('page',1)>page_count:state['page']=1
 page = st.selectbox('Page',list(range(1,page_count+1)),key='page')
 page_rows = filtered[(page-1)*25:page*25]
 st.caption(f'{len(filtered):,} matching entries · showing up to 25 per page. Exports always include all {len(rows):,} entries. Save edits before changing filters or pages.')
 if page_rows:
-    disabled = ['entry','page'] + ([] if is_ocr else ['date','voucher_type','amount','closing','balance_side','verified'])
-    with st.form(f'edit_{state["revision"]}_{page}_{kind}_{search}'):
+    disabled = ['entry','page','balance_check'] + ([] if is_ocr else ['date','voucher_type','amount','closing','balance_side','verified'])
+    with st.form(f'edit_{state["revision"]}_{page}_{kind}_{search}_{review_filter}'):
         edited = st.data_editor(page_rows,hide_index=True,width='stretch',row_height=50,
-            disabled=disabled,num_rows='fixed',key=f'editor_{state["revision"]}_{page}_{kind}_{search}',
+            disabled=disabled,num_rows='fixed',key=f'editor_{state["revision"]}_{page}_{kind}_{search}_{review_filter}',
             column_config={
                 'entry':st.column_config.NumberColumn('#',width='small'),
                 'date':st.column_config.TextColumn('Date (DD/MM/YYYY)',required=True),
@@ -182,6 +254,7 @@ if page_rows:
                 'ledger':st.column_config.TextColumn('Counterparty ledger'),
                 'verified':st.column_config.CheckboxColumn('Checked against PDF',help='Explicitly verify a row to resolve low-confidence OCR or other flagged financial fields.'),
                 'page':st.column_config.NumberColumn('PDF page',width='small'),
+                'balance_check':st.column_config.TextColumn('Balance check',width='medium'),
             })
         save = st.form_submit_button('Save reviewed entries',type='primary')
     if save:
@@ -208,6 +281,8 @@ else:
     reviewed = False
 
 st.subheader('3. Download your files')
+if mapped < len(rows):
+    st.warning(f'{len(rows)-mapped:,} entries use the default counterparty ledger. Assign individual ledgers above or confirm that the default ledger is suitable before importing.')
 try:
     xml = export_ready(result,bank_ledger,counterparty,reviewed)
     block_reason = ''

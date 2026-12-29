@@ -47,5 +47,28 @@ class StreamlitInterfaceTests(unittest.TestCase):
         second=self.app()
         self.assertNotIn('result',second.session_state)
 
+    def test_bulk_mapping_respects_search_and_reaches_export(self):
+        app=self.app()
+        self.button(app,'Try a demonstration').click().run()
+        app.text_input(key='search').set_value('supplier').run()
+        app.text_input(key='bulk_ledger').set_value('Trade Suppliers')
+        self.button(app,'Apply ledger to matching entries').click().run()
+        self.assertEqual(len(app.exception),0)
+        rows=app.session_state['result']['transactions']
+        self.assertFalse(rows[0].get('ledger'))
+        self.assertEqual(rows[1]['ledger'],'Trade Suppliers')
+
+    def test_financial_issue_navigation_clears_other_filters(self):
+        app=self.app()
+        draft=ocr_demo()
+        draft['transactions'][1]['closing']='1200.00'
+        app.session_state['result']=draft
+        app.run()
+        app.text_input(key='search').set_value('nothing matches').run()
+        self.button(app,'Go to first financial issue').click().run()
+        self.assertEqual(len(app.exception),0)
+        self.assertEqual(app.text_input(key='search').value,'')
+        self.assertEqual(app.selectbox(key='review_filter').value,'Financial issues')
+
 
 if __name__=='__main__':unittest.main()

@@ -8,9 +8,9 @@ gatherUsageStats = false
 
 [theme]
 base = "light"
-primaryColor = "#1d5745"
-backgroundColor = "#f6f8f5"
-secondaryBackgroundColor = "#e8eee8"
-textColor = "#183d32"
+primaryColor = "#2855aa"
+backgroundColor = "#f6f8fc"
+secondaryBackgroundColor = "#edf1f9"
+textColor = "#192c50"
 font = "sans serif"
 baseFontSize = 18

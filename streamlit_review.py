@@ -77,3 +77,41 @@ def totals(rows):
         except ValueError:
             return None
     return total('Receipt'),total('Payment')
+
+
+def balance_checks(result):
+    """Check source order without inventing an opening balance for OCR."""
+    previous = result['metadata'].get('opening')
+    try:
+        previous = None if previous in (None, '') else money(previous)
+    except ValueError:
+        previous = None
+    checks = []
+    for row in result['transactions']:
+        try:
+            amount, closing = money(row['amount']), money(row['closing'])
+            if row['voucher_type'] not in ('Receipt', 'Payment') or row.get('balance_side','Cr') not in ('Cr','Dr') or amount <= 0 or closing < 0:
+                raise ValueError('Invalid financial field')
+            closing *= -1 if row.get('balance_side') == 'Dr' else 1
+            delta = amount if row['voucher_type'] == 'Receipt' else -amount
+            status = 'Opening not checked' if previous is None else ('Matches' if previous + delta == closing else 'Balance mismatch')
+            previous = closing
+            if row.get('ocr_financial_issue') and not row.get('ocr_corrected'):
+                status = 'Review financial fields'
+        except (ValueError, KeyError, TypeError):
+            status, previous = 'Invalid financial fields', None
+        checks.append(status)
+    return checks
+
+
+def apply_ledger(result, entries, ledger, overwrite=False):
+    """Apply an exact ledger to an explicit set of matching transaction IDs."""
+    ledger = ledger.strip()
+    if not ledger:
+        raise ValueError('Enter a counterparty ledger name.')
+    identifiers = set(entries)
+    edits = [dict(row, ledger=ledger) for row in editor_rows(result['transactions'])
+             if row['entry'] in identifiers and (overwrite or not row['ledger'])]
+    if not edits:
+        raise ValueError('No matching entries need a ledger. Enable replacement to change existing mappings.')
+    return save_edits(result, edits), len(edits)
