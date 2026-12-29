@@ -20,7 +20,7 @@ def key(text):
 ALIASES = {
     'date': {'date', 'txndate', 'trandate', 'transdate', 'transactiondate', 'postingdate', 'postdate'},
     'value_date': {'valuedate', 'valdate'},
-    'description': {'particulars', 'narration', 'description', 'accountdescription', 'transactiondetails', 'transactionparticulars', 'details', 'remarks', 'transactionremarks'},
+    'description': {'particulars', 'narration', 'description', 'accountdescription', 'transactiondescription', 'transactiondetails', 'transactionparticulars', 'details', 'remarks', 'transactionremarks'},
     'cheque': {'chqno', 'chequeno', 'chequenumber', 'chqrefno', 'chqrefnumber', 'chqrefnum', 'chequereferenceno', 'chequerefno', 'refchequeno', 'refnochequeno', 'chqnoandrefno', 'instrno', 'instrumentid', 'instrumentno'},
     'reference': {'referenceno', 'referencenumber', 'refno', 'refnumber', 'transactionreference', 'transactionreferenceno', 'transactionid'},
     'debit': {'withdrawal', 'withdrawals', 'withdrawalamount', 'withdrawalamt', 'debit', 'debits', 'debitamount', 'debitamt', 'dramount', 'dramt', 'paidout'},
@@ -337,7 +337,14 @@ def extract_generic(data, password=''):
                     try:
                         date = parse_date(row['date'])
                         reversal_deposit = False
-                        if metadata['bank'] == 'Canara Bank' and description.upper().startswith('UPI/REV/') and numeric(row.get('debit', ''), blank=True)[0] == 0 and numeric(row.get('credit', ''), blank=True)[0] < 0:
+                        nonposting = (metadata['bank'] == 'Central Bank of India' and 'value_date' in mapping
+                                      and row.get('cheque','') not in ('', '-', '--', '—')
+                                      and re.match(r'^(?:Funds insufficient\b|OUT-CHQ RETURN\b|otrthan Dat fild\b)', description, re.I)
+                                      and numeric(row.get('debit', ''), blank=True)[0] == 0
+                                      and numeric(row.get('credit', ''), blank=True)[0] == 0)
+                        if nonposting:
+                            debit, credit = Decimal('0.00'), Decimal('0.00')
+                        elif metadata['bank'] == 'Canara Bank' and description.upper().startswith('UPI/REV/') and numeric(row.get('debit', ''), blank=True)[0] == 0 and numeric(row.get('credit', ''), blank=True)[0] < 0:
                             debit, credit = Decimal('0.00'), abs(numeric(row['credit'])[0])
                             reversal_deposit = True
                         else:
@@ -364,7 +371,7 @@ def extract_generic(data, password=''):
                             raise ValueError('Transaction narration is missing.')
                     except ValueError as exc:
                         raise ValueError(f'Page {page_no}: {exc}') from exc
-                    records.append({'date': date, 'description': description, 'cheque': row.get('cheque', ''), 'reference': row.get('reference', ''), 'debit': debit, 'credit': credit, 'signed': signed, 'source_balance': source_balance, 'uncertain_balance': uncertain_balance, 'zero_placeholder': zero_placeholder, 'page': page_no, 'reversal_deposit': reversal_deposit, 'source_credit': row.get('credit', '')})
+                    records.append({'date': date, 'description': description, 'cheque': row.get('cheque', ''), 'reference': row.get('reference', ''), 'debit': debit, 'credit': credit, 'signed': signed, 'source_balance': source_balance, 'uncertain_balance': uncertain_balance, 'zero_placeholder': zero_placeholder, 'page': page_no, 'reversal_deposit': reversal_deposit, 'source_credit': row.get('credit', ''), 'source_debit': row.get('debit', ''), 'nonposting': bool(nonposting)})
             page.close()
     if not records:
         raise ValueError('No supported transaction layout found. Use a text-based PDF with Date, Narration/Particulars, Balance, and Debit/Credit columns (or Amount with Dr/Cr). For a scanned PDF, choose its supported bank under local OCR review mode.')
@@ -407,7 +414,16 @@ def extract_generic(data, password=''):
         if forward != backward or (not record['zero_placeholder'] and abs(forward) != record['uncertain_balance']):
             raise ValueError(f'Page {record["page"]}: ambiguous balance {record["source_balance"]!r} cannot be reconciled from both neighboring transactions.')
         record['signed'] = forward
-        warnings.append({'row': index+1, 'message': f'Page {record["page"]}, {record["date"]}: source balance {record["source_balance"]!r} was interpreted as {forward:.2f}; both neighboring balances confirm this value. The raw CSV preserves the printed balance. Review this source anomaly before import.'})
+        warning_row = None if record['nonposting'] else 1 + sum(not r['nonposting'] for r in records[:index])
+        warnings.append({'row': warning_row, 'message': f'Page {record["page"]}, {record["date"]}: source balance {record["source_balance"]!r} was interpreted as {forward:.2f}; both neighboring balances confirm this value. The raw CSV preserves the printed balance. Review this source anomaly before import.'})
+    for index, record in enumerate(records):
+        if not record['nonposting']:
+            continue
+        before = records[index-1] if index > 0 else None
+        after = records[index+1] if index+1 < len(records) else None
+        if before is None or after is None or before['signed'] != record['signed'] or record['signed'] - after['debit'] + after['credit'] != after['signed']:
+            raise ValueError(f'Page {record["page"]}: cheque-return notice has no posted amount but its unchanged balance cannot be confirmed from both neighboring entries.')
+        warnings.append({'row': None, 'message': f'Page {record["page"]}, {record["date"]}: cheque-return notice with no posted amount retained in raw CSV only; neighboring balances confirm no movement. No Tally voucher was created for this notice.'})
     if len(set(openings)) > 1:
         raise ValueError('Conflicting opening balances were found. Review the statement layout.')
     opening = openings[0] if openings else None
@@ -428,7 +444,10 @@ def extract_generic(data, password=''):
         raw_balance = r['source_balance'] if r['uncertain_balance'] is not None else f'{abs(signed):.2f} {side}'
         raw_credit = r['source_credit'] if r.get('reversal_deposit') else str(credit) if credit else ''
         raw.append(dict(zip(RAW_FIELDS, [r['date'], r['description'], identifier, str(debit) if debit else '', raw_credit, '', '', raw_balance, str(r['page']), '1' if signed < 0 else '0'])))
+        if r['nonposting']:
+            raw[-1].update({'Withdrawals': r['source_debit'], 'Deposits': r['source_credit'], 'Balance(INR)': r['source_balance']})
+            continue
         transactions.append({'date': r['date'], 'description': r['description'], 'voucher_type': 'Payment' if debit else 'Receipt', 'amount': str(debit or credit), 'closing': str(abs(signed)), 'balance_side': side, 'page': r['page'], 'cheque': cheque, 'reference': reference, 'source_balance': r['source_balance'], 'ledger': ''})
     warnings.append({'row': None, 'message': 'Automatic layout detection: verify the row count and totals against the PDF before importing into Tally.'})
-    metadata.update({'opening': str(opening) if opening is not None else None, 'closing': str(previous), 'payments': str(sum((r['debit'] for r in records), Decimal('0.00'))), 'receipts': str(sum((r['credit'] for r in records), Decimal('0.00'))), 'count': len(records)})
+    metadata.update({'opening': str(opening) if opening is not None else None, 'closing': str(previous), 'payments': str(sum((r['debit'] for r in records), Decimal('0.00'))), 'receipts': str(sum((r['credit'] for r in records), Decimal('0.00'))), 'count': len(transactions)})
     return {'metadata': metadata, 'transactions': transactions, 'raw': raw, 'warnings': warnings}

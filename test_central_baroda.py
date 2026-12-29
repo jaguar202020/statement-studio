@@ -3,6 +3,7 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 import re
+import textwrap
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -15,6 +16,31 @@ ROOT = Path(__file__).parent
 
 
 class CentralBankHeaderTests(unittest.TestCase):
+    def notice_statement(self, notice='Funds insufficient Rs.30000.000', balance='1000.00 CR'):
+        headers=['Post Date','Value\nDate','Branch\nCode','Cheque\nNumber','Transaction Description','Debit','Credit','Balance']
+        rows=[['01/04/2025','01/04/2025','01234','','Receipt','','1000.00','1000.00 CR'],
+              ['02/04/2025','02/04/2025','01234','000006',textwrap.fill(notice,20,break_long_words=False),'','',balance],
+              ['02/04/2025','02/04/2025','01234','','Cheque return charge','100.00','','900.00 CR']]
+        return statement_pdf('Central Bank of India',headers,rows)
+
+    def test_transaction_description_header_and_nonposting_notices(self):
+        for notice,balance in [('Funds insufficient Rs.30000.000','1000.00 CR'),('OUT-CHQ RETURN','0.0'),('otrthan Dat fild Alt cor r pro Rs.55000.000','1000.00 CR')]:
+            with self.subTest(notice=notice):
+                result=extract_pdf(self.notice_statement(notice,balance))
+                self.assertEqual(result['metadata']['count'],2)
+                self.assertEqual(len(result['raw']),3)
+                self.assertEqual(result['raw'][1]['Particulars'],notice)
+                self.assertEqual(result['raw'][1]['Balance(INR)'],balance)
+                self.assertEqual(result['metadata']['payments'],'100.00')
+                self.assertEqual(len(ET.fromstring(tally_xml(result['transactions'])).findall('.//VOUCHER')),2)
+                self.assertTrue(any('raw CSV only' in w['message'] for w in result['warnings']))
+
+    def test_blank_amounts_are_not_generally_skipped_or_inferred_from_narration(self):
+        with self.assertRaisesRegex(ValueError,'exactly one positive'):
+            extract_pdf(self.notice_statement('Unrecognized entry Rs.30000.000'))
+        with self.assertRaisesRegex(ValueError,'unchanged balance cannot be confirmed'):
+            extract_pdf(self.notice_statement(balance='999.00 CR'))
+
     def test_account_description_alias_and_placeholder_balance(self):
         headers = ['Post Date', 'Value Date', 'Account Description', 'Debit', 'Credit', 'Balance']
         rows = [['01/04/2025', '01/04/2025', 'Receipt', '', '100.00', '100.00 CR'], ['02/04/2025', '02/04/2025', 'Payment', '150.00', '0.0', '0.0'], ['03/04/2025', '03/04/2025', 'Receipt', '', '100.00', '50.00 CR']]
@@ -25,6 +51,28 @@ class CentralBankHeaderTests(unittest.TestCase):
         rows[-1][-1] = '51.00 CR'
         with self.assertRaisesRegex(ValueError, 'cannot be reconciled from both'):
             extract_pdf(statement_pdf('Central Bank of India', headers, rows))
+
+
+class AdditionalCentralStatementTests(unittest.TestCase):
+    def test_all_pages_and_posted_vouchers(self):
+        path=next(ROOT.glob('AccountStatement_*_Dec29_165202.pdf'),None)
+        if path is None:self.skipTest('Additional private statement is not in this checkout.')
+        result=extract_pdf(path.read_bytes())
+        expected=Counter()
+        with pdfplumber.open(path) as pdf:
+            for pn,page in enumerate(pdf.pages,1):
+                words=[w for w in page.extract_words() if w['x0']<160 and re.fullmatch(r'\d{2}/\d{2}/\d{4}',w['text'])]
+                expected[pn]=sum(any(other['x0']>w['x0']+20 and abs(other['top']-w['top'])<2 for other in words) for w in words)
+                page.close()
+        actual=Counter(int(r['Page Number']) for r in result['raw'])
+        self.assertEqual(actual,expected)
+        self.assertEqual(len(result['raw']),1181)
+        self.assertEqual(len(result['transactions']),1177)
+        self.assertFalse(any('does not reconcile' in w['message'] for w in result['warnings']))
+        vouchers=ET.fromstring(tally_xml(result['transactions'])).findall('.//VOUCHER')
+        self.assertEqual(len(vouchers),1177)
+        for voucher in vouchers:
+            self.assertEqual(sum(Decimal(n.text) for n in voucher.findall('.//AMOUNT')),0)
 
 
 class RealLayoutTests(unittest.TestCase):
