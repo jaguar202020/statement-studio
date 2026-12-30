@@ -526,8 +526,7 @@ def extract_generic(data, password=''):
         if baroda_layout:
             metadata['extraction'] = 'Bank of Baroda row-band adapter'
         account = re.search(r'(?:account\s*(?:number|no\.?)|statement\s+of\s+account|a/c\s*(?:no\.?)?)\s*[:\-]?\s*([Xx*\d]{4,})', first_text, re.I)
-        holder = re.search(r'(?:account\s*(?:holder(?:\s+name)?|name)|customer\s*name)[ \t]*:[ \t]*([^
-]+)', first_text, re.I)
+        holder = re.search(r'(?:account\s*(?:holder(?:\s+name)?|name)|customer\s*name)[ \t]*:[ \t]*([^\r\n]+)', first_text, re.I)
         metadata['account'] = account[1] if account else ''
         metadata['holder'] = clean(re.split(r'\s+Address\s*:', holder[1], maxsplit=1, flags=re.I)[0]) if holder else ''
         period = re.search(r'(?:statement\s+period|transaction\s+date\s+from|for\s+period)\s*:?\s*(\d{2}[-/]\d{2}[-/]\d{4})\s*to\s*:?\s*(\d{2}[-/]\d{2}[-/]\d{4})', first_text, re.I)
