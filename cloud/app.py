@@ -90,7 +90,7 @@ with st.sidebar:
     st.markdown('### Bank statements')
     st.write('Convert · Review · Map · Export')
     st.caption('Public access · No sign-in required')
-    st.caption('Version 1.1.2')
+    st.caption('Version 1.2.0')
     st.divider()
     st.subheader('Your statements, your control')
     st.write('PDFs are sent to this app’s server for conversion. The application does not save uploaded PDFs or conversion results to a database or file library.')
@@ -124,6 +124,9 @@ with st.container(border=True):
     with st.expander('Supported banks and layouts'):
         st.write('**Verified text layouts:** '+', '.join(p['name'] for p in BANK_PROFILES.values() if p['text']))
         st.write('**OCR review:** all 12 banks listed above. Check and correct OCR fields against the PDF before export.')
+    with st.expander('Automatic layout detection'):
+        st.write('For digital PDFs, Auto-detect and General recognize header variations, stacked headings and reordered columns. Some unfamiliar table headers can be inferred when only one interpretation matches at least three transactions and their running balances.')
+        st.caption('Merged table recovery is included. Ambiguous layouts and unreadable amounts still require review. Scanned PDFs continue to use the bank-specific OCR profiles.')
 
 if not state.get('result'):
     with st.container(border=True):

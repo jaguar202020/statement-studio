@@ -5,6 +5,9 @@ transaction schema or running-balance checks.
 """
 import io
 import re
+import unicodedata
+from difflib import SequenceMatcher
+from itertools import permutations
 from datetime import datetime
 from decimal import Decimal
 
@@ -14,7 +17,8 @@ from converter import clean, money, RAW_FIELDS
 
 
 def key(text):
-    return re.sub(r'[^a-z0-9]', '', clean(text).lower())
+    normalized = unicodedata.normalize('NFKC', clean(text)).casefold()
+    return re.sub(r'[^a-z0-9]', '', normalized)
 
 
 ALIASES = {
@@ -38,6 +42,64 @@ def role(text):
     for name, aliases in ALIASES.items():
         if any(t in aliases for t in tokens):
             return name
+    # Only header-like text is eligible for flexible matching. Never classify
+    # dates, account numbers or arbitrary narration by a substring match.
+    normalized = unicodedata.normalize('NFKC', clean(text)).casefold()
+    if re.search(r'\d', normalized) or len(normalized) > 90:
+        return None
+    words = re.findall(r'[a-z]+', normalized)
+    if ''.join(words) == 'moneyin':
+        return 'credit'
+    words = [w for w in words if w not in {'inr','rs','rupee','rupees','currency','in','the','of','dd','mm','yyyy','yy'}]
+    compact = ''.join(words)
+    core_words = set(words) - {'amount','amt','transaction','txn','trn'}
+    debit_words = {'debit','debits','debited','withdrawal','withdrawals','withdrawn','dr'}
+    credit_words = {'credit','credits','credited','deposit','deposits','deposited','cr'}
+    if core_words and core_words <= debit_words:
+        return 'debit'
+    if core_words and core_words <= credit_words:
+        return 'credit'
+    description_words = {'particulars','narration','description','details','remarks','information','memo'}
+    if set(words) & description_words and set(words) <= description_words | {'transaction','txn','account','entry'}:
+        return 'description'
+    if set(words) & {'balance','bal'} and set(words) <= {'closing','running','available','ledger','account','balance','bal','amount','amt'}:
+        return 'balance'
+    stripped = compact
+    for modifier in ('amount','amt','transaction','txn','trn'):
+        stripped = stripped.replace(modifier,'')
+    if compact in {'moneyin','paidintoaccount','amountreceived','receipts','creditsreceived'}:
+        return 'credit'
+    if compact in {'moneyout','paidfromaccount','amountpaid','payments','debitspaid'}:
+        return 'debit'
+    if stripped in {'debit','debits','debited','withdrawal','withdrawals','withdrawn','dr'}:
+        return 'debit'
+    if stripped in {'credit','credits','credited','deposit','deposits','deposited','cr'}:
+        return 'credit'
+    if compact in {'entrydate','bookingdate','bookdate','effectivedate','processeddate','dateposted','dateoftransaction','dateofposting','txndt','trandt','trndt','postdt','entrydt'}:
+        return 'date'
+    if compact in {'valuedt','valdt','valuedate'}:
+        return 'value_date'
+    if compact in {'entrydetails','entrydescription','transactionnarration','transactionremarksdetails','particularsdescription','descriptionparticulars','narrationdetails','narrationparticulars','transactionmemo','memo','transactioninformation'}:
+        return 'description'
+    if compact in {'runningbal','closingbal','accountbalance','balanceaftertransaction','balanceaftertxn','ledgerbalance','balancerunning'}:
+        return 'balance'
+    if compact in {'drcrindicator','drcrflag','debitcreditindicator','debitcredittype','transactionindicator'}:
+        return 'direction'
+    if compact in {'transactionvalue','txnvalue','debitcreditamount','drcramount'}:
+        return 'amount'
+    # Modifiers may appear in either order, e.g. "Amount (INR) - Debit".
+    candidates = [compact, stripped]
+    for candidate in candidates:
+        matches = {name for name,aliases in ALIASES.items() if candidate in aliases}
+        if len(matches) == 1:
+            return matches.pop()
+    # Small spelling mistakes are accepted only with a clear winning role.
+    # Short labels (Dr/Cr, date, bal) are never fuzzily interpreted.
+    if len(compact) >= 6:
+        scores = sorted(((max(SequenceMatcher(None,compact,alias).ratio() for alias in aliases),name)
+                         for name,aliases in ALIASES.items()),reverse=True)
+        if scores[0][0] >= .90 and scores[0][0] - scores[1][0] >= .08:
+            return scores[0][1]
     return None
 
 
@@ -135,7 +197,131 @@ def table_rows(table):
             headers = [' '.join(clean(r[i]) for r in section) for i in range(len(section[0]))]
             mapping = schema(headers)
             if mapping:
-                return mapping, table[start + height:]
+                end = start + height
+                # Some generators print currency/date units in a separate row
+                # even though the field names already form a complete header.
+                units = {'','inr','ininr','rs','rupees','inrupees','ddmmyyyy','ddmmyy','yyyymmdd'}
+                while end < len(table) and any(clean(c) for c in table[end]) and all(key(c) in units for c in table[end]):
+                    end += 1
+                return mapping, table[end:]
+    return None, []
+
+
+def infer_table_rows(table):
+    """Infer unfamiliar ruled columns only when one complete balance model fits.
+
+    At least three dated transactions and two exact balance links are required.
+    Known headers constrain the search; ambiguous alternatives are rejected.
+    This never invents a transaction value or repairs a malformed row.
+    """
+    if len(table) < 4 or len({len(r) for r in table}) != 1:
+        return None, []
+    width = len(table[0])
+    if not 4 <= width <= 12:
+        return None, []
+    for start in range(min(6,len(table)-3)):
+        headers = table[start]
+        # A headerless continuation must keep its carried schema. Never treat
+        # an actual transaction as a new header and silently discard that row.
+        if any(re.search(r'\d',clean(cell)) for cell in headers) or sum(bool(re.search(r'[A-Za-z]',clean(cell))) for cell in headers) < 3:
+            continue
+        body = table[start+1:]
+        known = {}
+        for i,header in enumerate(headers):
+            name = role(header)
+            if name:
+                known.setdefault(name,[]).append(i)
+        date_candidates = known.get('date') or known.get('value_date') or range(width)
+        solutions = []
+        for date_index in date_candidates:
+            dated = []
+            for row in body:
+                try:
+                    parse_date(row[date_index])
+                    dated.append(row)
+                except (ValueError,TypeError):
+                    pass
+            if len(dated) < 3:
+                continue
+            descriptions = known.get('description',[])
+            if not descriptions:
+                descriptions = [i for i in range(width) if i != date_index
+                                and all(re.search(r'[A-Za-z]',clean(r[i])) for r in dated)
+                                and sum(len(clean(r[i])) for r in dated)/len(dated) >= 10]
+            numbers = {}
+            for i in range(width):
+                if i == date_index or i in descriptions or i in known.get('cheque',[]) or i in known.get('reference',[]):
+                    continue
+                try:
+                    numbers[i] = [numeric(r[i],blank=True) for r in dated]
+                except (ValueError,TypeError):
+                    pass
+            if len(numbers) > 6:
+                continue
+            for description_index in descriptions:
+                for balance_index,debit_index,credit_index in permutations(numbers,3):
+                    mapping = {'date':date_index,'description':description_index,'balance':balance_index,
+                               'debit':debit_index,'credit':credit_index}
+                    if any(name in known and known[name] != [index] for name,index in mapping.items()):
+                        continue
+                    if 'amount' in known or 'direction' in known:
+                        continue
+                    movements,balances = [],[]
+                    for n,row in enumerate(dated):
+                        debit,ds = numbers[debit_index][n]
+                        credit,cs = numbers[credit_index][n]
+                        closing = numbers[balance_index][n][0]
+                        debit = abs(debit) if ds == 'Dr' else debit
+                        if not clean(row[balance_index]) or ds == 'Cr' and debit != 0 or cs == 'Dr' and credit != 0 or debit < 0 or credit < 0 or (debit > 0) == (credit > 0):
+                            break
+                        movements.append(credit-debit)
+                        balances.append(closing)
+                    else:
+                        forward = all(balances[i-1]+movements[i] == balances[i] for i in range(1,len(dated)))
+                        reverse = all(balances[i]+movements[i-1] == balances[i-1] for i in range(1,len(dated)))
+                        if forward or reverse:
+                            for name in ('cheque','reference','value_date'):
+                                if len(known.get(name,[])) == 1:
+                                    mapping[name] = known[name][0]
+                            solutions.append(mapping)
+                # Single amount layouts still need a printed direction (a
+                # Dr/Cr column, suffix, or explicit negative debit). Never
+                # derive unsigned transaction directions from balances alone.
+                if 'debit' not in known and 'credit' not in known:
+                    flags = {'dr','cr','d','c','debit','credit','withdrawal','deposit'}
+                    direction_columns = known.get('direction') or [i for i in range(width)
+                        if i not in numbers and i not in (date_index,description_index)
+                        and all(key(row[i]) in flags for row in dated)]
+                    for balance_index,amount_index in permutations(numbers,2):
+                        for direction_index in list(direction_columns) or [None]:
+                            mapping = {'date':date_index,'description':description_index,'balance':balance_index,'amount':amount_index}
+                            if direction_index is not None:
+                                mapping['direction'] = direction_index
+                            if any(name in known and known[name] != [index] for name,index in mapping.items()) or 'direction' in known and direction_index is None:
+                                continue
+                            movements,balances = [],[]
+                            try:
+                                for n,row in enumerate(dated):
+                                    if not clean(row[balance_index]):
+                                        raise ValueError('Missing balance')
+                                    debit,credit = amounts({'amount':row[amount_index], 'direction':row[direction_index] if direction_index is not None else ''})
+                                    movements.append(credit-debit)
+                                    balances.append(numbers[balance_index][n][0])
+                            except ValueError:
+                                continue
+                            forward = all(balances[i-1]+movements[i] == balances[i] for i in range(1,len(dated)))
+                            reverse = all(balances[i]+movements[i-1] == balances[i-1] for i in range(1,len(dated)))
+                            if forward or reverse:
+                                for name in ('cheque','reference','value_date'):
+                                    if len(known.get(name,[])) == 1:
+                                        mapping[name] = known[name][0]
+                                solutions.append(mapping)
+            if len(solutions) > 1:
+                break
+        if len(solutions) > 1:
+            raise ValueError('Several column interpretations fit this PDF. Automatic detection stopped because the layout is ambiguous; a column mapping or a clearer bank export is needed.')
+        if solutions:
+            return solutions[0],body
     return None, []
 
 
@@ -149,10 +335,56 @@ def word_lines(page):
     return [sorted(line, key=lambda w: w['x0']) for line in groups]
 
 
+def column_mapping(columns):
+    mapping = {}
+    for index,(name,_,_) in enumerate(columns):
+        if name is None:
+            continue
+        if name in mapping:
+            return None
+        mapping[name] = index
+    if 'date' not in mapping and 'value_date' in mapping:
+        mapping['date'] = mapping['value_date']
+    if {'date','description','balance'} <= mapping.keys() and ({'debit','credit'} <= mapping.keys() or 'amount' in mapping):
+        return mapping
+    return None
+
+
+def header_spans(lines):
+    """Join vertically stacked header words without absorbing dated data rows."""
+    if not lines or any(re.search(r'\d',w['text']) for line in lines for w in line):
+        return []
+    spans = []
+    for word in lines[0]:
+        if not spans or word['x0'] - spans[-1][-1]['x1'] > 16:
+            spans.append([word])
+        else:
+            spans[-1].append(word)
+    if len(spans) < 3:
+        return []
+    # Use the first line's physical column gaps for all continuation lines.
+    edges = [(left[-1]['x1'] + right[0]['x0']) / 2 for left,right in zip(spans,spans[1:])]
+    for line in lines[1:]:
+        for word in line:
+            center = (word['x0']+word['x1'])/2
+            index = sum(center >= edge for edge in edges)
+            spans[index].append(word)
+    return [(role(' '.join(w['text'] for w in words)),min(w['x0'] for w in words),max(w['x1'] for w in words)) for words in spans]
+
+
 def aligned_rows(page):
     """Fallback for unruled PDFs whose headers and values align in columns."""
     lines = word_lines(page)
     for line_index, line in enumerate(lines):
+        stacked = None
+        for height in (3,2,1):
+            section = lines[line_index:line_index+height]
+            if len(section) != height:
+                continue
+            possible = header_spans(section)
+            if column_mapping(possible):
+                stacked = possible,height
+                break
         columns, index = [], 0
         while index < len(line):
             found = None
@@ -169,14 +401,15 @@ def aligned_rows(page):
                 columns.append(found[:3]); index += found[3]
             else:
                 index += 1
-        mapping = {name: i for i, (name, _, _) in enumerate(columns)}
-        if 'date' not in mapping and 'value_date' in mapping:
-            mapping['date'] = mapping['value_date']
-        if len(mapping) != len(columns) or not {'date', 'description', 'balance'} <= mapping.keys() or not ({'debit', 'credit'} <= mapping.keys() or 'amount' in mapping):
+        header_height = 1
+        if stacked:
+            columns,header_height = stacked
+        mapping = column_mapping(columns)
+        if mapping is None:
             continue
         boundaries = [page.bbox[0]] + [max((columns[i-1][2] + columns[i][1]) / 2, columns[i][1] - 20) if columns[i-1][0] not in ('description', 'cheque', 'reference') else columns[i][1] - 20 for i in range(1, len(columns))] + [page.bbox[2] + 1]
         rows = []
-        for words in lines[line_index + 1:]:
+        for words in lines[line_index + header_height:]:
             text = clean(' '.join(w['text'] for w in words))
             if re.match(r'^(?:page\s+\d|note\s*:|legends|this is|please |sincerely|generated on|end of statement)', text, re.I):
                 continue
@@ -293,7 +526,8 @@ def extract_generic(data, password=''):
         if baroda_layout:
             metadata['extraction'] = 'Bank of Baroda row-band adapter'
         account = re.search(r'(?:account\s*(?:number|no\.?)|statement\s+of\s+account|a/c\s*(?:no\.?)?)\s*[:\-]?\s*([Xx*\d]{4,})', first_text, re.I)
-        holder = re.search(r'(?:account\s*(?:holder(?:\s+name)?|name)|customer\s*name)[ \t]*:[ \t]*([^\r\n]+)', first_text, re.I)
+        holder = re.search(r'(?:account\s*(?:holder(?:\s+name)?|name)|customer\s*name)[ \t]*:[ \t]*([^
+]+)', first_text, re.I)
         metadata['account'] = account[1] if account else ''
         metadata['holder'] = clean(re.split(r'\s+Address\s*:', holder[1], maxsplit=1, flags=re.I)[0]) if holder else ''
         period = re.search(r'(?:statement\s+period|transaction\s+date\s+from|for\s+period)\s*:?\s*(\d{2}[-/]\d{2}[-/]\d{4})\s*to\s*:?\s*(\d{2}[-/]\d{2}[-/]\d{4})', first_text, re.I)
@@ -310,6 +544,11 @@ def extract_generic(data, password=''):
             for table_object in ([] if sources else page.find_tables()):
                 table = table_object.extract()
                 mapping, rows = table_rows(table)
+                if mapping is None:
+                    mapping,rows = infer_table_rows(table)
+                    if mapping:
+                        metadata['inferred_layout'] = True
+                        metadata['extraction'] = 'Automatic columns (verified by running balances)'
                 if mapping:
                     recovered = recover_collapsed_table(page, table_object, mapping, rows)
                     if recovered:
@@ -478,6 +717,8 @@ def extract_generic(data, password=''):
             raw[-1].update({'Withdrawals': r['source_debit'], 'Deposits': r['source_credit'], 'Balance(INR)': r['source_balance']})
             continue
         transactions.append({'date': r['date'], 'description': r['description'], 'voucher_type': 'Payment' if debit else 'Receipt', 'amount': str(debit or credit), 'closing': str(abs(signed)), 'balance_side': side, 'page': r['page'], 'cheque': cheque, 'reference': reference, 'source_balance': r['source_balance'], 'ledger': ''})
+    if metadata.get('inferred_layout'):
+        warnings.append({'row': None, 'message': 'Unfamiliar headers: columns were inferred using a unique running-balance interpretation. Check the column meanings, first balance, dates, row count and totals against the PDF before export.'})
     warnings.append({'row': None, 'message': 'Automatic layout detection: verify the row count and totals against the PDF before importing into Tally.'})
     metadata.update({'opening': str(opening) if opening is not None else None, 'closing': str(previous), 'payments': str(sum((r['debit'] for r in records), Decimal('0.00'))), 'receipts': str(sum((r['credit'] for r in records), Decimal('0.00'))), 'count': len(transactions)})
     return {'metadata': metadata, 'transactions': transactions, 'raw': raw, 'warnings': warnings}

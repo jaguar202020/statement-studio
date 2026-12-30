@@ -10,6 +10,16 @@ Digital PDFs whose borders collapse multiple transactions into one table cell
 can be recovered from aligned columns inside that table. Recovery requires the
 same ordered date anchors; normal amount and balance validation still applies.
 
+Automatic digital-PDF detection also recognizes semantic header variations,
+small unambiguous spelling errors, separate currency-unit rows, reordered
+columns and stacked headings in aligned text. For unfamiliar ruled headers,
+it can infer debit/credit or explicitly directed amount columns and balances only when one interpretation
+fits at least three dated transactions and all successive balance links.
+Explicit header meanings constrain inference. Ambiguous alternatives are
+rejected, and headerless continuation tables retain the previously detected
+schema. These features reduce the need for bank-specific adapters but do not
+certify every bank layout or extend the bank-specific OCR profiles.
+
 The Streamlit Community Cloud entrypoint is **`cloud/app.py`**. It includes text parsing and OCR for all 12 bank choices, editable review, ledger mapping, and the same CSV/Tally XML exports. See [DEPLOYMENT.md](DEPLOYMENT.md). The hosted website processes uploads on its server; the application does not retain statement files. The demonstration uses invented transactions. Private PDF/CSV/XML fixtures and personal images are excluded from Git and Docker. The original HTML interface and Render Docker configuration remain available.
 
 ## Run on this computer

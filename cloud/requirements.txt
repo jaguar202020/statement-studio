@@ -1,4 +1,4 @@
-# Release 1.1.2: rebuild to load merged-table recovery and the next-PDF action.
+# Release 1.2.0: rebuild for flexible headers and balance-constrained layouts.
 -r ../requirements-ocr.txt
 streamlit==1.69.0
 reportlab>=4,<5
