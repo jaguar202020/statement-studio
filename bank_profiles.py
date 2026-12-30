@@ -21,7 +21,7 @@ def apply_bank_selection(result, selected='auto'):
     result['metadata']['bank_selection'] = selected
     if selected == 'general':
         result['metadata']['experimental'] = True
-        result['metadata']['extraction'] = 'General (Experimental) — automatic column detection'
+        result['metadata']['extraction'] = 'General (Experimental) — automatic OCR review' if result['metadata'].get('ocr') else 'General (Experimental) — automatic column detection'
         result['warnings'].insert(0, {'row': None, 'message': 'General (Experimental): this layout is not verified. Check every transaction, the row count, and totals against the source before exporting.'})
     elif selected in BANK_PROFILES:
         expected = BANK_PROFILES[selected]['name']

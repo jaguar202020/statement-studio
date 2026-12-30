@@ -5,7 +5,7 @@
 Deploy repository `jaguar202020/statement-studio`, branch `main`, entrypoint
 `cloud/app.py`. Use Python 3.12 in Advanced settings. Dependencies are declared
 in `cloud/requirements.txt`; system libraries are in root `packages.txt`.
-The green Streamlit theme and 18px base font are in `.streamlit/config.toml`.
+The blue Streamlit theme and 18px base font are in `.streamlit/config.toml`.
 No application secrets or uploaded statement samples are needed for deployment.
 
 The Streamlit interface uses the existing bank parser, OCR profiles and export
@@ -14,6 +14,9 @@ not cached across users. A process-wide semaphore allows one conversion at a
 time on shared hosting. Raw CSV keeps the original reading; saved edits affect
 normalized CSV and XML. OCR export requires valid fields, reconciled successive
 balances, explicit acknowledgement of flagged rows, and complete review.
+Automatic OCR uses `general_ocr.py` to detect columns from image text without
+a bank profile; named-bank profiles remain available as fallbacks. Both modes
+use the same OCR dependencies and review/export requirements.
 
 For a local Streamlit preview:
 

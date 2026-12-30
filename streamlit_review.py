@@ -45,6 +45,8 @@ def save_edits(result, edits):
         refreshed = _draft_result(updated['transactions'],updated['raw'],
                                   result['metadata']['bank'],result['metadata']['pages'],original_notes)
         refreshed['metadata']['bank_selection'] = result['metadata'].get('bank_selection','auto')
+        for name in ('ocr_layout','experimental','extraction'):
+            if name in result['metadata']:refreshed['metadata'][name] = result['metadata'][name]
         return refreshed
     return updated
 

@@ -41,6 +41,9 @@ def extract_pdf(data, password='', ocr_bank=None, bank='auto'):
     if bank not in ('auto', 'general') and bank not in BANK_PROFILES:
         raise ValueError('Choose a supported bank or General (Experimental).')
     if ocr_bank:
+        if ocr_bank in ('auto','general'):
+            from general_ocr import extract_general_ocr
+            return apply_bank_selection(extract_general_ocr(data,password),bank)
         if bank == 'general' or bank not in ('auto', ocr_bank):
             raise ValueError('The selected bank must match the local OCR review layout.')
         from ocr_parser import extract_ocr

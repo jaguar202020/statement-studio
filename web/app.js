@@ -8,11 +8,12 @@ const ocrOnlyBanks = new Set(['hdfc','sbi','axis','kotak']);
 
 function updateBankControls(changed = false) {
   const bank = $('bank-select').value;
-  $('ocr-mode-option').disabled = !ocrBanks.has(bank);
-  if (!ocrBanks.has(bank)) $('ocr-bank').value = '';
-  else if (changed) $('ocr-bank').value = ocrOnlyBanks.has(bank) ? 'ocr' : '';
-  if (bank === 'general') $('bank-support-hint').textContent = 'General (Experimental) tries automatic column detection for other text-based banks. Layouts are not guaranteed: check every entry, row count, and total before export.';
-  else if (bank === 'auto') $('bank-support-hint').textContent = 'Automatically detects supported text layouts. For a scanned PDF, choose its bank first.';
+  $('ocr-mode-option').disabled = false;
+  $('ocr-profile-option').disabled = !ocrBanks.has(bank);
+  if (!ocrBanks.has(bank) && $('ocr-bank').value === 'profile') $('ocr-bank').value = 'ocr';
+  if (changed) $('ocr-bank').value = ocrOnlyBanks.has(bank) ? 'ocr' : '';
+  if (bank === 'general') $('bank-support-hint').textContent = 'General (Experimental) detects digital and scanned statement columns without a bank template. Review every entry, row count and balance before export.';
+  else if (bank === 'auto') $('bank-support-hint').textContent = 'Automatic detection supports digital PDFs and experimental OCR. Select a named bank only if you need its existing scan profile.';
   else if (ocrOnlyBanks.has(bank)) $('bank-support-hint').textContent = 'This bank has an OCR review profile for the downloaded scan layout. Correct unreadable fields and reconcile balances before confirming an export. Other text layouts are not verified.';
   else if (ocrBanks.has(bank)) $('bank-support-hint').textContent = 'The supplied text layout is verified. For a scanned version, choose Scanned PDF — OCR review below, then check and correct every entry before export.';
   else $('bank-support-hint').textContent = 'Verified against the supplied text statement layout. Other formats from the same bank may still need a separate adapter.';
@@ -47,13 +48,12 @@ function chooseFile(file) {
 async function extract(example = false) {
   if (busy || (!example && !selectedFile)) return;
   setBusy(true);
-  message(!example && $('ocr-bank').value === 'ocr' ? 'OCR is reading the scanned pages. This can take several seconds per page; keep this page open.' : 'Detecting transaction columns and checking running balances. Long statements may take a little longer.', 'busy');
+  message(!example && $('ocr-bank').value ? 'OCR is reading the scanned pages. This can take several seconds per page; keep this page open.' : 'Detecting transaction columns and checking running balances. Long statements may take a little longer.', 'busy');
   try {
     const headers = {'Content-Type': 'application/pdf'};
     if (!example) headers['X-Statement-Bank'] = $('bank-select').value;
-    if (!example && $('ocr-bank').value === 'ocr') {
-      if (!ocrBanks.has($('bank-select').value)) throw new Error('Choose a supported scan bank before using OCR review.');
-      headers['X-OCR-Bank'] = $('bank-select').value;
+    if (!example && $('ocr-bank').value) {
+      headers['X-OCR-Bank'] = $('ocr-bank').value === 'profile' ? $('bank-select').value : 'auto';
     }
     if (!example && $('pdf-password').value) headers['X-PDF-Password'] = $('pdf-password').value;
     const response = await fetch(example ? '/api/example' : '/api/extract', {method:'POST', headers, body: example ? null : selectedFile});

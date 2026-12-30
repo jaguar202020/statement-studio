@@ -19,3 +19,13 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-dev.txt streamlit==1.69.0
       - run: python -m unittest -v test_streamlit_review test_streamlit_ui
+  automatic-ocr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libgl1 libglib2.0-0 libgomp1
+      - run: pip install -r requirements-ocr.txt 'reportlab>=4,<5'
+      - run: python -m unittest -v test_general_ocr

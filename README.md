@@ -18,7 +18,7 @@ fits at least three dated transactions and all successive balance links.
 Explicit header meanings constrain inference. Ambiguous alternatives are
 rejected, and headerless continuation tables retain the previously detected
 schema. These features reduce the need for bank-specific adapters but do not
-certify every bank layout or extend the bank-specific OCR profiles.
+certify every bank layout. Automatic OCR is available separately as described below.
 
 The Streamlit Community Cloud entrypoint is **`cloud/app.py`**. It includes text parsing and OCR for all 12 bank choices, editable review, ledger mapping, and the same CSV/Tally XML exports. See [DEPLOYMENT.md](DEPLOYMENT.md). The hosted website processes uploads on its server; the application does not retain statement files. The demonstration uses invented transactions. Private PDF/CSV/XML fixtures and personal images are excluded from Git and Docker. The original HTML interface and Render Docker configuration remain available.
 
@@ -40,7 +40,7 @@ python server.py
 
 ## Workflow
 
-1. Choose your bank at the top. The list separates eight verified text layouts from four additional banks with scanned OCR review profiles. **Auto-detect bank** reads recognized text layouts; **General (Experimental)** attempts column detection for other text-based banks and adds a review warning. For scans, select any of the 12 listed banks and **Scanned PDF — local OCR review**. Upload a PDF, or click **Try demonstration** to extract an invented example. Password-protected PDFs accept a password in the upload panel.
+1. Choose your bank, **Auto-detect bank**, or **General (Experimental)**. For digital PDFs choose text extraction. For scans choose **Scanned PDF (OCR)** and **Automatic (any bank, experimental)**; no bank template is required. Named banks also offer **Selected bank layout** as a fallback. Upload a PDF, or try the invented demonstration. Password-protected PDFs accept a password in the upload panel.
 2. Review the balances, transaction counts, receipt and payment totals. Search, filter, and paginate. Click a narration to edit it or assign an individual counterparty ledger.
 3. Enter the exact bank and default counterparty ledger names from your Tally company.
 4. Download the raw CSV, normalized CSV, or Tally XML. Every export includes all transactions, regardless of preview filters.
@@ -68,6 +68,20 @@ python server.py
 
 ## Local OCR setup and review
 
+**Automatic OCR (experimental)** locates header geometry and dated row bands
+from OCR boxes rather than fixed bank coordinates. It uses flexible and stacked
+headings, and can infer unfamiliar columns when one running-balance model fits.
+It reads rendered pixels even if the input PDF contains selectable text. The
+output is always an editable draft. Missing dates, unreadable money, uncertain
+financial text, boundary overlaps and extra sweep values remain flagged; OCR
+does not substitute guessed digits. Pages without identifiable columns or rows
+stop conversion instead of being silently omitted. An earlier page's columns
+may be reused on a headerless continuation, with an explicit review notice.
+
+Use clear, upright, statement-only scans with readable headings. Blurry,
+overlapping or complex report pages may still require the selected-bank
+profile or a clearer source. Generic OCR is not a guarantee for every scan.
+
 Install the optional OCR dependencies using the same Python interpreter as the server:
 
 ```sh
@@ -76,7 +90,7 @@ python -m pip install -r requirements-ocr.txt
 
 On this computer OCR packages were installed in the project-local `.deps/` directory for the bundled Python used by `start.ps1`. The OCR module loads that location when present. Models are included in the RapidOCR package; statement contents are never sent to an external service.
 
-1. Choose the bank at the top, select **Scanned PDF — local OCR review** and upload its statement-only PDF.
+1. Select **Scanned PDF (OCR)** and automatic layout detection. If it cannot identify the layout, choose a named bank and **Selected bank layout** as a fallback.
 2. Check the row count and compare every field with the original PDF. Click a narration to edit date, type, amount, balance, narration and counterparty ledger. The raw CSV retains the initial reading.
 3. For Axis's two source periods, use **Sort by printed date** after correcting dates and check the same-day ordering. Running-balance checks reject an inconsistent order.
 4. Correct all validation errors. Confirm the review checkbox only after checking the complete PDF, including the first balance and any missing rows. A matching balance chain cannot prove OCR narration or date accuracy.
@@ -107,4 +121,4 @@ Generated exports are in `output/`, with separate folders for the added bank sta
 
 The four newly supplied statements have regression coverage for counts, totals, balance chains, source anomalies, unchanged CSV headers, and balanced XML vouchers. To include the encrypted Union fixture, set `STATEMENT_PDF_PASSWORD` in your test environment; otherwise that fixture is omitted. Bank-selection tests cover General mode, conflicting selections, and the supported-bank list.
 
-All 12 named bank choices offer local OCR review. Canara recognizes both its supplied five-column layout and the older public eight-column scan. OCR reads pixels even when the upload has a text layer; it never substitutes the example CSVs. Parenthesized Union directions, PNB direction columns, debit balance signs, and newest-first ordering are handled. Unreadable directions, negative reversal amounts, sweep values, low-confidence financial fields and balance breaks require correction. Direct JPG/PNG uploads and General-mode OCR are not included. The 12-page OCR limit still applies.
+All 12 named bank choices offer their existing OCR profiles alongside automatic OCR. Canara recognizes both its supplied five-column layout and the older public eight-column scan. OCR reads pixels even when the upload has a text layer; it never substitutes the example CSVs. Parenthesized Union directions, PNB direction columns, debit balance signs, and newest-first ordering are handled. Unreadable directions, negative reversal amounts, sweep values, low-confidence financial fields and balance breaks require correction. Auto-detect and General now accept automatic OCR. Direct JPG/PNG uploads are not included. The 12-page OCR limit still applies.

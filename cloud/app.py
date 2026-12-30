@@ -67,14 +67,14 @@ def new_statement():
     st.rerun()
 
 
-def run_extraction(data, password='', selected='auto', scanned=False, demonstration=False):
+def run_extraction(data, password='', selected='auto', scanned=False, demonstration=False, ocr_layout='auto'):
     if not _CONVERSIONS.acquire(blocking=False):
         st.warning('Another statement is being processed. Please try again shortly.')
         return
     try:
         with st.spinner('Reading scanned pages with OCR…' if scanned else 'Extracting transactions and checking balances…'):
             result = extract_pdf(data,password=password,bank=selected,
-                                 ocr_bank=selected if scanned else None)
+                                 ocr_bank=(selected if ocr_layout=='selected' else 'auto') if scanned else None)
         set_result(result,demonstration)
     except ValueError as exc:
         st.error(str(exc))
@@ -90,7 +90,7 @@ with st.sidebar:
     st.markdown('### Bank statements')
     st.write('Convert · Review · Map · Export')
     st.caption('Public access · No sign-in required')
-    st.caption('Version 1.2.0')
+    st.caption('Version 1.3.0')
     st.divider()
     st.subheader('Your statements, your control')
     st.write('PDFs are sent to this app’s server for conversion. The application does not save uploaded PDFs or conversion results to a database or file library.')
@@ -115,25 +115,32 @@ with st.container(border=True):
     st.subheader('Choose your bank')
     selected = st.selectbox('Bank',list(names),format_func=names.get,key='bank',disabled=bool(state.get('result')))
     if selected == 'general':
-        st.warning('Experimental column detection for other text-based banks. Check every entry, row count and total. General mode does not include OCR.')
+        st.warning('Experimental automatic layout detection for other banks, including scanned PDFs. Check every entry, row count and total.')
     elif selected == 'auto':
-        st.caption('Detects supported text layouts. For scanned pages, select the bank first.')
+        st.caption('Automatically detects digital layouts and scanned transaction columns. Scans require OCR review.')
     else:
         capability = 'Text extraction and OCR review' if BANK_PROFILES[selected]['text'] else 'OCR review profile; other text layouts are not verified'
         st.caption(f'{capability}. Support is for the supplied layouts; other templates may need an adapter.')
     with st.expander('Supported banks and layouts'):
         st.write('**Verified text layouts:** '+', '.join(p['name'] for p in BANK_PROFILES.values() if p['text']))
-        st.write('**OCR review:** all 12 banks listed above. Check and correct OCR fields against the PDF before export.')
+        st.write('**Automatic OCR (experimental):** detects columns without a bank template. Existing OCR profiles for all 12 listed banks remain available as fallbacks. Check and correct OCR fields against the PDF before export.')
     with st.expander('Automatic layout detection'):
         st.write('For digital PDFs, Auto-detect and General recognize header variations, stacked headings and reordered columns. Some unfamiliar table headers can be inferred when only one interpretation matches at least three transactions and their running balances.')
-        st.caption('Merged table recovery is included. Ambiguous layouts and unreadable amounts still require review. Scanned PDFs continue to use the bank-specific OCR profiles.')
+        st.caption('Automatic OCR detects headers and row positions from page images without a bank template. It is experimental and requires review. Select a named bank to access its existing OCR profile as a fallback.')
 
 if not state.get('result'):
     with st.container(border=True):
         st.subheader('1. Upload your statement')
-        options = ['Text-based PDF','Scanned PDF (OCR)'] if selected in BANK_PROFILES else ['Text-based PDF']
+        options = ['Text-based PDF','Scanned PDF (OCR)']
         default_mode = 1 if selected in BANK_PROFILES and not BANK_PROFILES[selected]['text'] else 0
         mode = st.radio('Extraction mode',options,index=default_mode,horizontal=True,key=f'mode_{selected}')
+        ocr_layout = 'auto'
+        if mode == 'Scanned PDF (OCR)':
+            strategies = ['auto','selected'] if selected in BANK_PROFILES else ['auto']
+            if state.get('ocr_layout') not in strategies:state['ocr_layout']='auto'
+            ocr_layout = st.selectbox('OCR layout',strategies,
+                format_func=lambda value:'Automatic (any bank, experimental)' if value=='auto' else 'Selected bank layout',key='ocr_layout')
+            st.caption('Use clear, upright statement pages with readable column headings. Every OCR result is an editable draft; unsupported pages stop conversion rather than being skipped.')
         st.caption('Up to 20 MB. Text PDFs: 200 pages maximum. OCR: 12 pages maximum per upload; larger scans need splitting first.')
         with st.form('extract_form'):
             uploaded = st.file_uploader('Choose a PDF statement',type=['pdf'],key='pdf_upload')
@@ -149,7 +156,7 @@ if not state.get('result'):
                 if not data.startswith(b'%PDF-'):
                     st.error('Please choose a valid PDF statement.')
                 else:
-                    run_extraction(data,password,selected,mode=='Scanned PDF (OCR)')
+                    run_extraction(data,password,selected,mode=='Scanned PDF (OCR)',ocr_layout=ocr_layout)
                     if state.get('result'):st.rerun()
     if st.button('Try a demonstration',width='stretch'):
         run_extraction(example_pdf(),demonstration=True)

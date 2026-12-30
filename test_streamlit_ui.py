@@ -51,6 +51,18 @@ class StreamlitInterfaceTests(unittest.TestCase):
         self.assertEqual(len(app.exception),0)
         self.assertFalse(app.checkbox(key='ocr_reviewed').value)
 
+    def test_automatic_ocr_is_available_without_a_bank_profile(self):
+        app=self.app()
+        app.radio(key='mode_auto').set_value('Scanned PDF (OCR)').run()
+        self.assertEqual(app.selectbox(key='ocr_layout').value,'auto')
+        app.selectbox(key='bank').set_value('canara').run()
+        app.radio(key='mode_canara').set_value('Scanned PDF (OCR)').run()
+        app.selectbox(key='ocr_layout').set_value('selected').run()
+        app.selectbox(key='bank').set_value('general').run()
+        app.radio(key='mode_general').set_value('Scanned PDF (OCR)').run()
+        self.assertEqual(len(app.exception),0)
+        self.assertEqual(app.selectbox(key='ocr_layout').value,'auto')
+
     def test_sessions_do_not_share_statement_results(self):
         first=self.app()
         self.button(first,'Try a demonstration').click().run()

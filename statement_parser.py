@@ -32,6 +32,8 @@ ALIASES = {
     'amount': {'amount', 'transactionamount', 'txnamount', 'amountinr'},
     'direction': {'drcr', 'crdr', 'debitcredit', 'creditdebit', 'dc', 'type', 'transactiontype'},
     'balance': {'balance', 'balanceinr', 'closingbalance', 'runningbalance', 'availablebalance', 'balanceamount', 'bal', 'balanceamt'},
+    'sweep': {'autosweep','sweep','sweepamount'},
+    'reverse_sweep': {'reversesweep','reversesweepamount'},
 }
 
 
@@ -75,7 +77,7 @@ def role(text):
         return 'debit'
     if stripped in {'credit','credits','credited','deposit','deposits','deposited','cr'}:
         return 'credit'
-    if compact in {'entrydate','bookingdate','bookdate','effectivedate','processeddate','dateposted','dateoftransaction','dateofposting','txndt','trandt','trndt','postdt','entrydt'}:
+    if compact in {'entrydate','bookingdate','bookdate','effectivedate','processeddate','dateposted','dateoftransaction','dateofposting','txndt','trandt','trndt','postdt','entrydt','datetime','dateandtime','transactiondatetime','postingdatetime','txndatetime'}:
         return 'date'
     if compact in {'valuedt','valdt','valuedate'}:
         return 'value_date'
@@ -350,13 +352,13 @@ def column_mapping(columns):
     return None
 
 
-def header_spans(lines):
+def header_spans(lines,gap=16):
     """Join vertically stacked header words without absorbing dated data rows."""
     if not lines or any(re.search(r'\d',w['text']) for line in lines for w in line):
         return []
     spans = []
     for word in lines[0]:
-        if not spans or word['x0'] - spans[-1][-1]['x1'] > 16:
+        if not spans or word['x0'] - spans[-1][-1]['x1'] > gap:
             spans.append([word])
         else:
             spans[-1].append(word)
@@ -372,8 +374,8 @@ def header_spans(lines):
     return [(role(' '.join(w['text'] for w in words)),min(w['x0'] for w in words),max(w['x1'] for w in words)) for words in spans]
 
 
-def aligned_rows(page):
-    """Fallback for unruled PDFs whose headers and values align in columns."""
+def aligned_layout(page,header_gap=16):
+    """Locate reusable header geometry for PDF text and OCR word boxes."""
     lines = word_lines(page)
     for line_index, line in enumerate(lines):
         stacked = None
@@ -381,7 +383,7 @@ def aligned_rows(page):
             section = lines[line_index:line_index+height]
             if len(section) != height:
                 continue
-            possible = header_spans(section)
+            possible = header_spans(section,gap=header_gap)
             if column_mapping(possible):
                 stacked = possible,height
                 break
@@ -391,7 +393,7 @@ def aligned_rows(page):
             for width in range(min(4, len(line) - index), 0, -1):
                 words = line[index:index + width]
                 # Never join words across a large gap between different columns.
-                if any(b['x0'] - a['x1'] > 16 for a, b in zip(words, words[1:])):
+                if any(b['x0'] - a['x1'] > header_gap for a, b in zip(words, words[1:])):
                     continue
                 name = role(' '.join(w['text'] for w in words))
                 if name:
@@ -408,8 +410,19 @@ def aligned_rows(page):
         if mapping is None:
             continue
         boundaries = [page.bbox[0]] + [max((columns[i-1][2] + columns[i][1]) / 2, columns[i][1] - 20) if columns[i-1][0] not in ('description', 'cheque', 'reference') else columns[i][1] - 20 for i in range(1, len(columns))] + [page.bbox[2] + 1]
+        return {'mapping':mapping,'columns':columns,'boundaries':boundaries,
+                'lines':lines[line_index+header_height:],
+                'header_bottom':max(w['bottom'] for part in lines[line_index:line_index+header_height] for w in part)}
+    return None
+
+
+def aligned_rows(page):
+    """Fallback for unruled PDFs whose headers and values align in columns."""
+    layout = aligned_layout(page)
+    if layout is not None:
+        mapping,columns,boundaries = layout['mapping'],layout['columns'],layout['boundaries']
         rows = []
-        for words in lines[line_index + header_height:]:
+        for words in layout['lines']:
             text = clean(' '.join(w['text'] for w in words))
             if re.match(r'^(?:page\s+\d|note\s*:|legends|this is|please |sincerely|generated on|end of statement)', text, re.I):
                 continue

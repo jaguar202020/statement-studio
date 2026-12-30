@@ -6,6 +6,7 @@
 !statement_parser.py
 !ocr_parser.py
 !known_layout_ocr.py
+!general_ocr.py
 !webapp.py
 !demo.py
 !deploy.py
