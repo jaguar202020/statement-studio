@@ -21,7 +21,7 @@ ALIASES = {
     'date': {'date', 'txndate', 'trandate', 'transdate', 'transactiondate', 'postingdate', 'postdate'},
     'value_date': {'valuedate', 'valdate'},
     'description': {'particulars', 'narration', 'description', 'accountdescription', 'transactiondescription', 'transactiondetails', 'transactionparticulars', 'details', 'remarks', 'transactionremarks'},
-    'cheque': {'chqno', 'chequeno', 'chequenumber', 'chqrefno', 'chqrefnumber', 'chqrefnum', 'chequereferenceno', 'chequerefno', 'refchequeno', 'refnochequeno', 'chqnoandrefno', 'instrno', 'instrumentid', 'instrumentno'},
+    'cheque': {'chqno', 'chequeno', 'chequenumber', 'chqrefno', 'chqnorefno', 'chqrefnumber', 'chqrefnum', 'chequereferenceno', 'chequerefno', 'refchequeno', 'refnochequeno', 'chqnoandrefno', 'instrno', 'instrumentid', 'instrumentno'},
     'reference': {'referenceno', 'referencenumber', 'refno', 'refnumber', 'transactionreference', 'transactionreferenceno', 'transactionid'},
     'debit': {'withdrawal', 'withdrawals', 'withdrawalamount', 'withdrawalamt', 'debit', 'debits', 'debitamount', 'debitamt', 'dramount', 'dramt', 'paidout'},
     'credit': {'deposit', 'deposits', 'depositamount', 'depositamt', 'credit', 'credits', 'creditamount', 'creditamt', 'cramount', 'cramt', 'paidin'},
@@ -174,7 +174,7 @@ def aligned_rows(page):
             mapping['date'] = mapping['value_date']
         if len(mapping) != len(columns) or not {'date', 'description', 'balance'} <= mapping.keys() or not ({'debit', 'credit'} <= mapping.keys() or 'amount' in mapping):
             continue
-        boundaries = [0] + [max((columns[i-1][2] + columns[i][1]) / 2, columns[i][1] - 20) if columns[i-1][0] not in ('description', 'cheque', 'reference') else columns[i][1] - 20 for i in range(1, len(columns))] + [page.width + 1]
+        boundaries = [page.bbox[0]] + [max((columns[i-1][2] + columns[i][1]) / 2, columns[i][1] - 20) if columns[i-1][0] not in ('description', 'cheque', 'reference') else columns[i][1] - 20 for i in range(1, len(columns))] + [page.bbox[2] + 1]
         rows = []
         for words in lines[line_index + 1:]:
             text = clean(' '.join(w['text'] for w in words))
@@ -190,6 +190,29 @@ def aligned_rows(page):
             rows.append([clean(v) for v in values])
         return mapping, rows
     return None, []
+
+
+def recover_collapsed_table(page, table, mapping, rows):
+    """Recover aligned columns only when PDF borders merged all body cells.
+
+    Require an exact, ordered match of date anchors before accepting recovery.
+    Invalid values still pass through the normal strict transaction validator.
+    """
+    date_index = mapping['date']
+    populated = [r for r in rows if any(clean(c) for c in r)]
+    if not populated or not all(clean(r[date_index]) and all(not clean(c) for i,c in enumerate(r) if i != date_index) for r in populated):
+        return None
+    anchor = re.compile(r'^\s*(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})(?=\s|$)', re.M)
+    source_dates = [parse_date(m[1]) for r in populated for m in anchor.finditer(r[date_index])]
+    if not source_dates:
+        return None
+    recovered_mapping, recovered_rows = aligned_rows(page.crop(table.bbox))
+    if recovered_mapping is None:
+        raise ValueError('Merged PDF table detected, but its aligned columns could not be recovered. No transactions were omitted or guessed.')
+    recovered_dates = [parse_date(r[recovered_mapping['date']]) for r in recovered_rows if clean(r[recovered_mapping['date']])]
+    if recovered_dates != source_dates:
+        raise ValueError('Merged PDF table recovery did not preserve every dated row. Conversion stopped for layout review.')
+    return recovered_mapping, recovered_rows
 
 
 def baroda_columns(page):
@@ -284,10 +307,17 @@ def extract_generic(data, password=''):
                 if current_layout:
                     baroda_layout = current_layout
                 sources.append(baroda_rows(page, baroda_layout, has_header=current_layout is not None))
-            for table in ([] if sources else page.extract_tables()):
+            for table_object in ([] if sources else page.find_tables()):
+                table = table_object.extract()
                 mapping, rows = table_rows(table)
                 if mapping:
-                    carried_table = (dict(mapping), len(table[0]))
+                    recovered = recover_collapsed_table(page, table_object, mapping, rows)
+                    if recovered:
+                        mapping, rows = recovered
+                        carried_table = None
+                        metadata['extraction'] = 'Aligned columns (recovered merged PDF table)'
+                    else:
+                        carried_table = (dict(mapping), len(table[0]))
                     sources.append((mapping, rows))
                 elif carried_table and table:
                     previous_mapping, width = carried_table

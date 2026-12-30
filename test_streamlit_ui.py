@@ -29,6 +29,16 @@ class StreamlitInterfaceTests(unittest.TestCase):
         self.assertEqual(len(app.exception),0)
         self.assertNotIn('result',app.session_state)
 
+    def test_extract_another_pdf_clears_the_previous_result(self):
+        for key in ['another_top','another_bottom']:
+            with self.subTest(button=key):
+                app=self.app()
+                self.button(app,'Try a demonstration').click().run()
+                app.button(key=key).click().run()
+                self.assertEqual(len(app.exception),0)
+                self.assertNotIn('result',app.session_state)
+                self.assertTrue(any(b.label=='Extract transactions' for b in app.button))
+
     def test_ocr_export_gate_and_review_reset_after_save(self):
         app=self.app()
         app.session_state['result']=ocr_demo()

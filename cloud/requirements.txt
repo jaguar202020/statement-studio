@@ -1,4 +1,4 @@
-# Release 1.1.1: rebuild the service to load the updated statement parser.
+# Release 1.1.2: rebuild to load merged-table recovery and the next-PDF action.
 -r ../requirements-ocr.txt
 streamlit==1.69.0
 reportlab>=4,<5

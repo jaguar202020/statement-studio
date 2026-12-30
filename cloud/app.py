@@ -58,6 +58,15 @@ def set_result(result, demonstration=False):
     state.pop('jump_entry',None)
 
 
+def new_statement():
+    state.pop('result',None)
+    state.pop('demonstration',None)
+    state['clear_upload'] = True
+    state['clear_review'] = True
+    state['revision'] += 1
+    st.rerun()
+
+
 def run_extraction(data, password='', selected='auto', scanned=False, demonstration=False):
     if not _CONVERSIONS.acquire(blocking=False):
         st.warning('Another statement is being processed. Please try again shortly.')
@@ -81,7 +90,7 @@ with st.sidebar:
     st.markdown('### Bank statements')
     st.write('Convert · Review · Map · Export')
     st.caption('Public access · No sign-in required')
-    st.caption('Version 1.1.1')
+    st.caption('Version 1.1.2')
     st.divider()
     st.subheader('Your statements, your control')
     st.write('PDFs are sent to this app’s server for conversion. The application does not save uploaded PDFs or conversion results to a database or file library.')
@@ -91,11 +100,7 @@ with st.sidebar:
         st.write('Use exact ledger names from your Tally company. Back up the company, ensure both ledgers exist, and import the XML as vouchers. Review the result. Importing a statement twice can create duplicates.')
         st.caption('Live import into Tally has not been tested here.')
     if state.get('result') and st.button('New statement',width='stretch'):
-        state.pop('result',None)
-        state['clear_upload'] = True
-        state['clear_review'] = True
-        state['revision'] += 1
-        st.rerun()
+        new_statement()
 
 st.markdown('''<div class="workspace-hero"><div class="eyebrow">BANK STATEMENT WORKSPACE</div>
 <h1>Your statements. Ready for the books.</h1>
@@ -164,7 +169,10 @@ meta,rows = result['metadata'],result['transactions']
 is_ocr = bool(meta.get('ocr'))
 if state.get('demonstration'):
     st.info('Demonstration only — these transactions are invented.')
-st.subheader('2. Review transactions')
+review_title,another_pdf = st.columns([3,1])
+review_title.subheader('2. Review transactions')
+if another_pdf.button('Extract another PDF',key='another_top',width='stretch'):
+    new_statement()
 st.write(f'**{meta["bank"]}** · {meta["pages"]} page(s) · {meta.get("extraction","PDF extraction")}')
 receipts,payments = totals(rows)
 checks = balance_checks(result)
@@ -296,3 +304,6 @@ left.download_button('Raw CSV',csv_bytes(result['raw'],RAW_FIELDS),'raw-transact
 middle.download_button('Normalized CSV',csv_bytes(rows,NORMAL_FIELDS),'normalized-transactions.csv','text/csv',disabled=bool(block_reason),width='stretch',on_click='ignore')
 right.download_button('Tally XML',xml,'tally_bank_import.xml','application/xml',disabled=bool(block_reason),type='primary',width='stretch',on_click='ignore')
 st.caption('Raw CSV preserves the extraction. Normalized CSV uses the supplied five-column schema. Tally XML contains balanced Receipt and Payment vouchers.')
+st.divider()
+if st.button('Extract another PDF',key='another_bottom',width='stretch'):
+    new_statement()

@@ -4,6 +4,12 @@ A website that converts bank statement PDFs into raw CSV, normalized CSV, and Ta
 
 ## Hosting
 
+The review screen includes **Extract another PDF** above the transaction table
+and below the downloads. It clears the current statement before the next upload.
+Digital PDFs whose borders collapse multiple transactions into one table cell
+can be recovered from aligned columns inside that table. Recovery requires the
+same ordered date anchors; normal amount and balance validation still applies.
+
 The Streamlit Community Cloud entrypoint is **`cloud/app.py`**. It includes text parsing and OCR for all 12 bank choices, editable review, ledger mapping, and the same CSV/Tally XML exports. See [DEPLOYMENT.md](DEPLOYMENT.md). The hosted website processes uploads on its server; the application does not retain statement files. The demonstration uses invented transactions. Private PDF/CSV/XML fixtures and personal images are excluded from Git and Docker. The original HTML interface and Render Docker configuration remain available.
 
 ## Run on this computer
